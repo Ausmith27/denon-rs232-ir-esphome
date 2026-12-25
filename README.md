@@ -42,6 +42,8 @@ When serial is connected, the web remote shows the receiver's **real** volume, i
 
 ### Serial wiring
 
+![Continuity test and terminal wiring](docs/images/trs-continuity-wiring.png)
+
 | Receiver connector | → **T** | → **R** | → **G** |
 |---|---|---|---|
 | 3.5 mm jack | Tip | Ring | Sleeve |
