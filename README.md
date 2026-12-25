@@ -28,6 +28,8 @@ When serial is connected, the web remote shows the receiver's **real** volume, i
 
 ## Hardware
 
+![Bill of materials](docs/images/bom.jpg)
+
 ![Hardware kit](docs/images/hardware-kit.jpg)
 
 | Part | Purpose |
@@ -38,11 +40,13 @@ When serial is connected, the web remote shows the receiver's **real** volume, i
 | Serial cable | **3.5 mm TRS** (AVR-3803/2803) **or** a **DB-9 male breakout** (most other models) |
 | USB-C power | Any 5 V supply |
 
+![Receiver install, front and rear](docs/images/receiver-install.jpg)
+
 ![Rear install](docs/images/install-rear.jpg)
 
 ### Serial wiring
 
-![Continuity test and terminal wiring](docs/images/trs-continuity-wiring.png)
+![Assembled unit and wiring](docs/images/assembled-wiring.jpg)
 
 | Receiver connector | → **T** | → **R** | → **G** |
 |---|---|---|---|
