@@ -22,15 +22,6 @@ When serial is connected, the web remote shows the receiver's **real** volume, i
 - **With Home Assistant:** auto-discovered through ESPHome. Every control becomes an entity for dashboards, scripts and voice.
 - **Without Home Assistant:** a built-in web faceplate and a 6-tab remote with every IR code. No app, no cloud, no login.
 
-## Hardware
-
-- M5Stack Atom Lite (ESP32)
-- M5Stack Atomic RS-232 base
-- M5Stack Mini IR Unit + Grove cable
-- A serial cable for your receiver (3.5 mm or DB-9, depending on model)
-
-About €30 in total.
-
 ## Compatible receivers
 
 Tested on the **Denon AVR-3803**. Expected to work with Denon receivers that use the same serial protocol, including the AVR-2803, AVR-2805, AVR-3805, AVR-3806, AVR-4802 and AVR-5803. See [compatible receivers](docs/compatible-receivers.md).
