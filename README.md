@@ -88,7 +88,7 @@ docs/       Compatible receivers, images
 
 ## Get the full build guide
 
-The complete illustrated guide (parts list with sources, step-by-step wiring with photos, Home Assistant and no-Home-Assistant setup, command reference) is available to sponsors. [Sponsor the project](https://github.com/sponsors/Ausmith27) and you get access to the guide.
+The complete illustrated guide (parts list with sources, step-by-step wiring with photos, Home Assistant and no-Home-Assistant setup, command reference) is available for a **one-time $5 sponsorship**. [Sponsor the project](https://github.com/sponsors/Ausmith27) and the download link appears right after you pay.
 
 ## Support the project
 
