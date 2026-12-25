@@ -17,6 +17,8 @@ When serial is connected, the web remote shows the receiver's **real** volume, i
 
 ![Web faceplate](docs/images/web-faceplate.png)
 
+Full list of serial commands: **[RS-232 command reference](docs/rs232-commands.md)**.
+
 ## Two ways to use it (at the same time)
 
 - **With Home Assistant:** auto-discovered through ESPHome. Every control becomes an entity for dashboards, scripts and voice.
@@ -35,6 +37,7 @@ The complete illustrated guide covers the parts list with sources, step-by-step 
 ```
 firmware/   ESPHome config + embedded web UI
 ir/         IR code table
+docs/       RS-232 command reference, compatible receivers
 tools/      Web remote layout generator
 ```
 
