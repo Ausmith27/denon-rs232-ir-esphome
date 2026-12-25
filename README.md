@@ -81,3 +81,9 @@ docs/       Compatible receivers, images
 ## Support the project
 
 If this saved your vintage receiver from the scrap pile, you can [sponsor the project on GitHub](https://github.com/sponsors/Ausmith27). It funds more receiver profiles and the video walkthrough.
+
+### Supporters
+
+Thank you to everyone keeping this project going:
+
+- *Your name here*
