@@ -1,0 +1,765 @@
+# Denon AVR: RS-232 + IR bridge for ESPHome
+# Hardware: M5Stack Atom Lite + Atomic RS-232 base + M5Stack IR Unit (Grove)
+# Repo: https://github.com/Ausmith27/denon-rs232-ir-esphome
+#
+# Tested on: Denon AVR-3803. Other Denon receivers that speak the same ASCII
+# serial protocol (PW / MV / MU / SI / MS / CV) should work: see docs/compatible-receivers.md.
+# Input names differ by model: edit the "Source" select options to match yours.
+
+substitutions:
+  name: denon-avr
+  friendly_name: Denon AVR
+
+esphome:
+  name: ${name}
+  friendly_name: ${friendly_name}
+
+esp32:
+  variant: esp32
+  flash_size: 4MB
+  framework:
+    type: esp-idf
+
+logger:
+
+api:
+  encryption:
+    key: !secret api_encryption_key
+
+ota:
+  - platform: esphome
+    password: !secret ota_password
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  ap:
+    ssid: "${friendly_name} Fallback"
+    password: !secret ap_password
+
+captive_portal:
+
+web_server:
+  port: 80
+  version: 3
+  js_url: ""
+  js_include: "denon_remote.js"
+
+# IR: fires on the Atom's built-in LED (GPIO12) and the Grove IR Unit (GPIO26) together
+remote_transmitter:
+  - id: ir_onboard
+    pin: GPIO12
+    carrier_duty_percent: 50%
+  - id: ir_unit
+    pin: GPIO26
+    carrier_duty_percent: 50%
+
+# M5 RS-232 base on Atom Lite: GPIO19 = TX, GPIO22 = RX
+# Base terminal labels are device-side: R = base TX OUT, T = base RX IN
+# 3.5 mm jack models (AVR-3803/2803): tip -> T, ring -> R, sleeve -> G
+# DB-9 models: pin 2 (Denon TxD) -> T, pin 3 (Denon RxD) -> R, pin 5 (GND) -> G
+uart:
+  id: denon_uart
+  tx_pin: GPIO19
+  rx_pin: GPIO22
+  baud_rate: 9600
+  data_bits: 8
+  parity: NONE
+  stop_bits: 1
+  debug:
+    direction: BOTH
+    dummy_receiver: true
+    after:
+      delimiter: "\r"
+    sequence:
+      - lambda: |-
+          if (direction == uart::UART_DIRECTION_TX) return;
+          std::string s(bytes.begin(), bytes.end());
+          while (!s.empty() && (s.back() == '\r' || s.back() == '\n' || s.back() == ' ')) s.pop_back();
+          if (s.empty()) return;
+          id(last_rx).publish_state(s);
+          if (s.rfind("PW", 0) == 0) {
+            id(power).publish_state(s == "PWON");
+          } else if (s.rfind("MU", 0) == 0) {
+            id(mute).publish_state(s == "MUON");
+          } else if (s.rfind("MVMAX", 0) == 0) {
+          } else if (s.rfind("MV", 0) == 0) {
+            int raw = atoi(s.substr(2, 2).c_str());
+            float db = (raw == 99) ? -80.0f : (float) (raw - 80);
+            if (db < -80.0f) db = -80.0f;
+            if (db > -10.0f) db = -10.0f;
+            id(volume).publish_state(db);
+          } else if (s.rfind("SI", 0) == 0) {
+            std::string src = s.substr(2);
+            if (id(source).has_option(src)) id(source).publish_state(src);
+          } else if (s.rfind("MS", 0) == 0) {
+            std::string m = s.substr(2);
+            id(surround_mode).publish_state(m);
+            if (id(surround_select).has_option(m)) id(surround_select).publish_state(m);
+          } else if (s.rfind("CV", 0) == 0) {
+            size_t sp = s.find(' ');
+            if (sp == std::string::npos) return;
+            std::string ch = s.substr(2, sp - 2);
+            std::string n;
+            for (char c : s.substr(sp + 1)) if (c >= '0' && c <= '9') n += c;
+            if (n.size() < 2 || n.substr(0, 2) == "00") return;
+            float db = (float) (atoi(n.substr(0, 2).c_str()) - 50);
+            if (db < -12.0f) db = -12.0f;
+            if (db > 12.0f) db = 12.0f;
+            if (ch == "FL") id(cv_fl).publish_state(db);
+            else if (ch == "FR") id(cv_fr).publish_state(db);
+            else if (ch == "C") id(cv_c).publish_state(db);
+            else if (ch == "SL") id(cv_sl).publish_state(db);
+            else if (ch == "SR") id(cv_sr).publish_state(db);
+            else if (ch == "SB") id(cv_sb).publish_state(db);
+            else if (ch == "SW") id(sub_level).publish_state(db);
+          }
+
+script:
+  - id: denon_send
+    mode: queued
+    max_runs: 20
+    parameters:
+      cmd: string
+    then:
+      - uart.write: !lambda |-
+          std::string c = cmd + "\r";
+          return std::vector<uint8_t>(c.begin(), c.end());
+      - delay: 200ms
+  - id: poll_all
+    then:
+      - script.execute: { id: denon_send, cmd: "PW?" }
+      - script.execute: { id: denon_send, cmd: "MV?" }
+      - script.execute: { id: denon_send, cmd: "MU?" }
+      - script.execute: { id: denon_send, cmd: "SI?" }
+      - script.execute: { id: denon_send, cmd: "MS?" }
+      - script.execute: { id: denon_send, cmd: "CV?" }
+  - id: ir_send
+    mode: queued
+    max_runs: 10
+    parameters:
+      addr: int
+      cmd: int
+    then:
+      - lambda: |-
+          auto build = [&](remote_base::RemoteTransmitData *d) {
+            d->set_carrier_frequency(38000);
+            auto frame = [&](int a, int c, int e) {
+              for (int i = 0; i < 5; i++) { d->mark(264); d->space(((a >> i) & 1) ? 1848 : 792); }
+              for (int i = 0; i < 8; i++) { d->mark(264); d->space(((c >> i) & 1) ? 1848 : 792); }
+              for (int i = 0; i < 2; i++) { d->mark(264); d->space(((e >> i) & 1) ? 1848 : 792); }
+              d->mark(264);
+            };
+            frame(addr, cmd, 0);
+            d->space(43560);
+            frame(addr, (~cmd) & 0xFF, 3);
+          };
+          auto c1 = id(ir_onboard).transmit();
+          build(c1.get_data());
+          c1.perform();
+          auto c2 = id(ir_unit).transmit();
+          build(c2.get_data());
+          c2.perform();
+      - delay: 100ms
+
+interval:
+  - interval: 30s
+    then:
+      - script.execute: poll_all
+
+switch:
+  - platform: template
+    id: power
+    name: "Power"
+    optimistic: false
+    turn_on_action:
+      - script.execute: { id: denon_send, cmd: "PWON" }
+    turn_off_action:
+      - script.execute: { id: denon_send, cmd: "PWSTANDBY" }
+  - platform: template
+    id: mute
+    name: "Mute"
+    optimistic: false
+    turn_on_action:
+      - script.execute: { id: denon_send, cmd: "MUON" }
+    turn_off_action:
+      - script.execute: { id: denon_send, cmd: "MUOFF" }
+
+number:
+  - platform: template
+    id: volume
+    name: "Volume"
+    unit_of_measurement: dB
+    min_value: -80
+    max_value: -10
+    step: 1
+    optimistic: false
+    set_action:
+      - lambda: |-
+          int raw = (int) x + 80;
+          char buf[8];
+          snprintf(buf, sizeof(buf), "MV%02d", raw);
+          id(denon_send)->execute(std::string(buf));
+  - platform: template
+    id: sub_level
+    name: "Subwoofer Level"
+    icon: mdi:speaker
+    unit_of_measurement: dB
+    min_value: -12
+    max_value: 12
+    step: 1
+    optimistic: false
+    set_action:
+      - lambda: |-
+          int raw = (int) x + 50;
+          char buf[12];
+          snprintf(buf, sizeof(buf), "CVSW %02d", raw);
+          id(denon_send)->execute(std::string(buf));
+
+  - platform: template
+    id: cv_fl
+    name: "Front Left Level"
+    icon: mdi:tune-vertical
+    entity_category: config
+    unit_of_measurement: dB
+    min_value: -12
+    max_value: 12
+    step: 1
+    optimistic: false
+    set_action:
+      - lambda: |-
+          char buf[12];
+          snprintf(buf, sizeof(buf), "CVFL %02d", (int) x + 50);
+          id(denon_send)->execute(std::string(buf));
+  - platform: template
+    id: cv_fr
+    name: "Front Right Level"
+    icon: mdi:tune-vertical
+    entity_category: config
+    unit_of_measurement: dB
+    min_value: -12
+    max_value: 12
+    step: 1
+    optimistic: false
+    set_action:
+      - lambda: |-
+          char buf[12];
+          snprintf(buf, sizeof(buf), "CVFR %02d", (int) x + 50);
+          id(denon_send)->execute(std::string(buf));
+  - platform: template
+    id: cv_c
+    name: "Center Level"
+    icon: mdi:tune-vertical
+    entity_category: config
+    unit_of_measurement: dB
+    min_value: -12
+    max_value: 12
+    step: 1
+    optimistic: false
+    set_action:
+      - lambda: |-
+          char buf[12];
+          snprintf(buf, sizeof(buf), "CVC %02d", (int) x + 50);
+          id(denon_send)->execute(std::string(buf));
+  - platform: template
+    id: cv_sl
+    name: "Surround Left Level"
+    icon: mdi:tune-vertical
+    entity_category: config
+    unit_of_measurement: dB
+    min_value: -12
+    max_value: 12
+    step: 1
+    optimistic: false
+    set_action:
+      - lambda: |-
+          char buf[12];
+          snprintf(buf, sizeof(buf), "CVSL %02d", (int) x + 50);
+          id(denon_send)->execute(std::string(buf));
+  - platform: template
+    id: cv_sr
+    name: "Surround Right Level"
+    icon: mdi:tune-vertical
+    entity_category: config
+    unit_of_measurement: dB
+    min_value: -12
+    max_value: 12
+    step: 1
+    optimistic: false
+    set_action:
+      - lambda: |-
+          char buf[12];
+          snprintf(buf, sizeof(buf), "CVSR %02d", (int) x + 50);
+          id(denon_send)->execute(std::string(buf));
+  - platform: template
+    id: cv_sb
+    name: "Surround Back Level"
+    icon: mdi:tune-vertical
+    entity_category: config
+    unit_of_measurement: dB
+    min_value: -12
+    max_value: 12
+    step: 1
+    optimistic: false
+    set_action:
+      - lambda: |-
+          char buf[12];
+          snprintf(buf, sizeof(buf), "CVSB %02d", (int) x + 50);
+          id(denon_send)->execute(std::string(buf));
+select:
+  - platform: template
+    id: source
+    name: "Source"
+    optimistic: false
+    options:
+      - PHONO
+      - CD
+      - TUNER
+      - DVD
+      - VDP
+      - TV
+      - DBS
+      - V.AUX
+      - VCR-1
+      - VCR-2
+      - CDR/TAPE
+    set_action:
+      - lambda: |-
+          id(denon_send)->execute("SI" + x);
+  - platform: template
+    id: surround_select
+    name: "Surround Mode Select"
+    icon: mdi:surround-sound
+    optimistic: false
+    options:
+      - STEREO
+      - DIRECT
+      - PURE DIRECT
+      - 5CH STEREO
+      - 7CH STEREO
+      - DOLBY DIGITAL
+      - DTS SURROUND
+      - MATRIX
+      - VIRTUAL
+      - WIDE SCREEN
+      - ROCK ARENA
+      - JAZZ CLUB
+      - CLASSIC CONCERT
+      - SUPER STADIUM
+      - MONO MOVIE
+      - VIDEO GAME
+    set_action:
+      - lambda: |-
+          id(denon_send)->execute("MS" + x);
+
+text:
+  - platform: template
+    id: raw_command
+    name: "Send Command"
+    icon: mdi:console
+    mode: text
+    optimistic: true
+    max_length: 25
+    set_action:
+      - lambda: |-
+          if (!x.empty()) id(denon_send)->execute(x);
+  - platform: template
+    id: ir_raw
+    name: "IR Send"
+    icon: mdi:remote
+    mode: text
+    optimistic: true
+    max_length: 16
+    entity_category: config
+    set_action:
+      - lambda: |-
+          int a = 0, c = 0;
+          if (sscanf(x.c_str(), "%d,%d", &a, &c) == 2) id(ir_send)->execute(a, c);
+
+button:
+  - platform: template
+    name: "Volume Up"
+    on_press:
+      - script.execute: { id: denon_send, cmd: "MVUP" }
+  - platform: template
+    name: "Volume Down"
+    on_press:
+      - script.execute: { id: denon_send, cmd: "MVDOWN" }
+  - platform: template
+    name: "Refresh"
+    on_press:
+      - script.execute: poll_all
+
+  # ---- IR buttons (Denon/Sharp format, 38 kHz, sent on built-in LED + Grove IR Unit) ----
+  - platform: template
+    id: irb_sys_setup
+    name: "IR System Setup"
+    icon: mdi:remote
+    entity_category: config
+    on_press:
+      - script.execute: { id: ir_send, addr: 12, cmd: 160 }
+  - platform: template
+    id: irb_on_screen
+    name: "IR On Screen"
+    icon: mdi:remote
+    entity_category: config
+    on_press:
+      - script.execute: { id: ir_send, addr: 2, cmd: 223 }
+  - platform: template
+    id: irb_status
+    name: "IR Status"
+    icon: mdi:remote
+    entity_category: config
+    on_press:
+      - script.execute: { id: ir_send, addr: 2, cmd: 222 }
+  - platform: template
+    id: irb_cur_up
+    name: "IR Cursor Up"
+    icon: mdi:remote
+    entity_category: config
+    on_press:
+      - script.execute: { id: ir_send, addr: 12, cmd: 163 }
+  - platform: template
+    id: irb_cur_down
+    name: "IR Cursor Down"
+    icon: mdi:remote
+    entity_category: config
+    on_press:
+      - script.execute: { id: ir_send, addr: 12, cmd: 164 }
+  - platform: template
+    id: irb_cur_left
+    name: "IR Cursor Left"
+    icon: mdi:remote
+    entity_category: config
+    on_press:
+      - script.execute: { id: ir_send, addr: 12, cmd: 127 }
+  - platform: template
+    id: irb_cur_right
+    name: "IR Cursor Right"
+    icon: mdi:remote
+    entity_category: config
+    on_press:
+      - script.execute: { id: ir_send, addr: 2, cmd: 221 }
+  - platform: template
+    id: irb_enter
+    name: "IR Enter"
+    icon: mdi:remote
+    entity_category: config
+    on_press:
+      - script.execute: { id: ir_send, addr: 2, cmd: 224 }
+  - platform: template
+    id: irb_surr_param
+    name: "IR Surround Parameter"
+    icon: mdi:remote
+    entity_category: config
+    on_press:
+      - script.execute: { id: ir_send, addr: 12, cmd: 161 }
+  - platform: template
+    id: irb_ch_select
+    name: "IR Ch Select"
+    icon: mdi:remote
+    entity_category: config
+    on_press:
+      - script.execute: { id: ir_send, addr: 12, cmd: 175 }
+  - platform: template
+    id: irb_ch_up
+    name: "IR Ch Level Up"
+    icon: mdi:remote
+    entity_category: config
+    on_press:
+      - script.execute: { id: ir_send, addr: 12, cmd: 176 }
+  - platform: template
+    id: irb_ch_down
+    name: "IR Ch Level Down"
+    icon: mdi:remote
+    entity_category: config
+    on_press:
+      - script.execute: { id: ir_send, addr: 12, cmd: 177 }
+  - platform: template
+    id: irb_test_tone
+    name: "IR Test Tone"
+    icon: mdi:remote
+    entity_category: config
+    on_press:
+      - script.execute: { id: ir_send, addr: 2, cmd: 234 }
+  - platform: template
+    id: irb_dimmer
+    name: "IR Dimmer"
+    icon: mdi:remote
+    entity_category: config
+    on_press:
+      - script.execute: { id: ir_send, addr: 12, cmd: 223 }
+  - platform: template
+    id: irb_speaker
+    name: "IR Speaker AB"
+    icon: mdi:remote
+    entity_category: config
+    on_press:
+      - script.execute: { id: ir_send, addr: 2, cmd: 237 }
+  - platform: template
+    id: irb_sb_onoff
+    name: "IR Surround Back"
+    icon: mdi:remote
+    entity_category: config
+    on_press:
+      - script.execute: { id: ir_send, addr: 12, cmd: 130 }
+  - platform: template
+    id: irb_input_mode
+    name: "IR Input Mode"
+    icon: mdi:remote
+    entity_category: config
+    on_press:
+      - script.execute: { id: ir_send, addr: 12, cmd: 182 }
+  - platform: template
+    id: irb_in_analog
+    name: "IR Input Analog"
+    icon: mdi:remote
+    entity_category: config
+    on_press:
+      - script.execute: { id: ir_send, addr: 2, cmd: 220 }
+  - platform: template
+    id: irb_in_ext
+    name: "IR Input Ext In"
+    icon: mdi:remote
+    entity_category: config
+    on_press:
+      - script.execute: { id: ir_send, addr: 12, cmd: 181 }
+  - platform: template
+    id: irb_dolby_dts
+    name: "IR Dolby DTS Surround"
+    icon: mdi:remote
+    entity_category: config
+    on_press:
+      - script.execute: { id: ir_send, addr: 2, cmd: 228 }
+  - platform: template
+    id: irb_dsp_sim
+    name: "IR DSP Simulation"
+    icon: mdi:remote
+    entity_category: config
+    on_press:
+      - script.execute: { id: ir_send, addr: 2, cmd: 230 }
+  - platform: template
+    id: irb_cinema_mode
+    name: "IR Cinema Mode"
+    icon: mdi:remote
+    entity_category: config
+    on_press:
+      - script.execute: { id: ir_send, addr: 4, cmd: 149 }
+  - platform: template
+    id: irb_music_mode
+    name: "IR Music Mode"
+    icon: mdi:remote
+    entity_category: config
+    on_press:
+      - script.execute: { id: ir_send, addr: 4, cmd: 150 }
+  - platform: template
+    id: irb_pl2_cinema
+    name: "IR Dolby PLII Cinema"
+    icon: mdi:remote
+    entity_category: config
+    on_press:
+      - script.execute: { id: ir_send, addr: 4, cmd: 143 }
+  - platform: template
+    id: irb_pl2_music
+    name: "IR Dolby PLII Music"
+    icon: mdi:remote
+    entity_category: config
+    on_press:
+      - script.execute: { id: ir_send, addr: 4, cmd: 144 }
+  - platform: template
+    id: irb_neo6_cinema
+    name: "IR DTS Neo6 Cinema"
+    icon: mdi:remote
+    entity_category: config
+    on_press:
+      - script.execute: { id: ir_send, addr: 4, cmd: 141 }
+  - platform: template
+    id: irb_ceq_on
+    name: "IR Cinema EQ On"
+    icon: mdi:remote
+    entity_category: config
+    on_press:
+      - script.execute: { id: ir_send, addr: 2, cmd: 213 }
+  - platform: template
+    id: irb_ceq_off
+    name: "IR Cinema EQ Off"
+    icon: mdi:remote
+    entity_category: config
+    on_press:
+      - script.execute: { id: ir_send, addr: 2, cmd: 217 }
+  - platform: template
+    id: irb_td_on
+    name: "IR Tone Defeat On"
+    icon: mdi:remote
+    entity_category: config
+    on_press:
+      - script.execute: { id: ir_send, addr: 2, cmd: 249 }
+  - platform: template
+    id: irb_td_off
+    name: "IR Tone Defeat Off"
+    icon: mdi:remote
+    entity_category: config
+    on_press:
+      - script.execute: { id: ir_send, addr: 2, cmd: 250 }
+  - platform: template
+    id: irb_video_sel
+    name: "IR Video Select"
+    icon: mdi:remote
+    entity_category: config
+    on_press:
+      - script.execute: { id: ir_send, addr: 2, cmd: 216 }
+  - platform: template
+    id: irb_t_band
+    name: "IR Tuner Band"
+    icon: mdi:remote
+    entity_category: config
+    on_press:
+      - script.execute: { id: ir_send, addr: 12, cmd: 215 }
+  - platform: template
+    id: irb_t_pre_up
+    name: "IR Tuner Preset Up"
+    icon: mdi:remote
+    entity_category: config
+    on_press:
+      - script.execute: { id: ir_send, addr: 12, cmd: 214 }
+  - platform: template
+    id: irb_t_pre_dn
+    name: "IR Tuner Preset Down"
+    icon: mdi:remote
+    entity_category: config
+    on_press:
+      - script.execute: { id: ir_send, addr: 12, cmd: 213 }
+  - platform: template
+    id: irb_t_tune_up
+    name: "IR Tuner Tune Up"
+    icon: mdi:remote
+    entity_category: config
+    on_press:
+      - script.execute: { id: ir_send, addr: 12, cmd: 217 }
+  - platform: template
+    id: irb_t_tune_dn
+    name: "IR Tuner Tune Down"
+    icon: mdi:remote
+    entity_category: config
+    on_press:
+      - script.execute: { id: ir_send, addr: 12, cmd: 218 }
+  - platform: template
+    id: irb_ir_pwr_on
+    name: "IR Power On"
+    icon: mdi:remote
+    entity_category: config
+    on_press:
+      - script.execute: { id: ir_send, addr: 2, cmd: 225 }
+  - platform: template
+    id: irb_ir_pwr_off
+    name: "IR Power Off"
+    icon: mdi:remote
+    entity_category: config
+    on_press:
+      - script.execute: { id: ir_send, addr: 2, cmd: 226 }
+  - platform: template
+    id: irb_vol_up
+    name: "IR Volume Up"
+    icon: mdi:remote
+    entity_category: config
+    on_press:
+      - script.execute: { id: ir_send, addr: 2, cmd: 241 }
+  - platform: template
+    id: irb_vol_dn
+    name: "IR Volume Down"
+    icon: mdi:remote
+    entity_category: config
+    on_press:
+      - script.execute: { id: ir_send, addr: 2, cmd: 242 }
+  - platform: template
+    id: irb_mute
+    name: "IR Mute"
+    icon: mdi:remote
+    entity_category: config
+    on_press:
+      - script.execute: { id: ir_send, addr: 2, cmd: 240 }
+  - platform: template
+    id: irb_in_cd
+    name: "IR Input CD"
+    icon: mdi:remote
+    entity_category: config
+    on_press:
+      - script.execute: { id: ir_send, addr: 2, cmd: 196 }
+  - platform: template
+    id: irb_in_tuner
+    name: "IR Input Tuner"
+    icon: mdi:remote
+    entity_category: config
+    on_press:
+      - script.execute: { id: ir_send, addr: 2, cmd: 197 }
+  - platform: template
+    id: irb_in_dvd
+    name: "IR Input DVD"
+    icon: mdi:remote
+    entity_category: config
+    on_press:
+      - script.execute: { id: ir_send, addr: 2, cmd: 227 }
+  - platform: template
+    id: irb_in_tv
+    name: "IR Input TV"
+    icon: mdi:remote
+    entity_category: config
+    on_press:
+      - script.execute: { id: ir_send, addr: 2, cmd: 201 }
+  - platform: template
+    id: irb_in_phono
+    name: "IR Input Phono"
+    icon: mdi:remote
+    entity_category: config
+    on_press:
+      - script.execute: { id: ir_send, addr: 2, cmd: 195 }
+  - platform: template
+    id: irb_in_vdp
+    name: "IR Input VDP"
+    icon: mdi:remote
+    entity_category: config
+    on_press:
+      - script.execute: { id: ir_send, addr: 2, cmd: 202 }
+  - platform: template
+    id: irb_in_dbs
+    name: "IR Input DBS"
+    icon: mdi:remote
+    entity_category: config
+    on_press:
+      - script.execute: { id: ir_send, addr: 2, cmd: 200 }
+  - platform: template
+    id: irb_in_vaux
+    name: "IR Input V.AUX"
+    icon: mdi:remote
+    entity_category: config
+    on_press:
+      - script.execute: { id: ir_send, addr: 2, cmd: 204 }
+  - platform: template
+    id: irb_in_vcr1
+    name: "IR Input VCR-1"
+    icon: mdi:remote
+    entity_category: config
+    on_press:
+      - script.execute: { id: ir_send, addr: 2, cmd: 205 }
+  - platform: template
+    id: irb_in_vcr2
+    name: "IR Input VCR-2"
+    icon: mdi:remote
+    entity_category: config
+    on_press:
+      - script.execute: { id: ir_send, addr: 2, cmd: 206 }
+  - platform: template
+    id: irb_in_cdr
+    name: "IR Input CDR-Tape"
+    icon: mdi:remote
+    entity_category: config
+    on_press:
+      - script.execute: { id: ir_send, addr: 2, cmd: 210 }
+
+text_sensor:
+  - platform: template
+    id: last_rx
+    name: "Last RX"
+  - platform: template
+    id: surround_mode
+    name: "Surround Mode"
