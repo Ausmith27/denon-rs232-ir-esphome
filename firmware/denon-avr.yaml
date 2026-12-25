@@ -55,9 +55,7 @@ remote_transmitter:
     carrier_duty_percent: 50%
 
 # M5 RS-232 base on Atom Lite: GPIO19 = TX, GPIO22 = RX
-# Base terminal labels are device-side: R = base TX OUT, T = base RX IN
-# 3.5 mm jack models (AVR-3803/2803): tip -> T, ring -> R, sleeve -> G
-# DB-9 models: pin 2 (Denon TxD) -> T, pin 3 (Denon RxD) -> R, pin 5 (GND) -> G
+# Wiring for 3.5 mm and DB-9 receivers: see the full build guide.
 uart:
   id: denon_uart
   tx_pin: GPIO19
