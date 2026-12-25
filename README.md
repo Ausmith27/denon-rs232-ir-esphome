@@ -17,6 +17,8 @@ When serial is connected, the web remote shows the receiver's **real** volume, i
 
 ![Web faceplate](docs/images/web-faceplate.png)
 
+![Web IR remote: six tabs covering all 166 codes](docs/images/web-remote.png)
+
 Full list of serial commands: **[RS-232 command reference](docs/rs232-commands.md)**.
 
 ## Two ways to use it (at the same time)
