@@ -86,6 +86,10 @@ docs/       Compatible receivers, images
 - [ ] Per-model input profiles (DB-9 models)
 - [ ] Video walkthrough
 
+## Get the full build guide
+
+The complete illustrated guide (parts list with sources, step-by-step wiring with photos, Home Assistant and no-Home-Assistant setup, command reference) is available to sponsors. [Sponsor the project](https://github.com/sponsors/Ausmith27) and you get access to the guide.
+
 ## Support the project
 
 If this saved your vintage receiver from the scrap pile, you can [sponsor the project on GitHub](https://github.com/sponsors/Ausmith27). It funds more receiver profiles and the video walkthrough.
@@ -95,3 +99,9 @@ If this saved your vintage receiver from the scrap pile, you can [sponsor the pr
 Thank you to everyone keeping this project going:
 
 - *Your name here*
+
+## Copyright
+
+© 2026 Clayton Goldsmith. All rights reserved. All text, images and illustrations in this repository are the property of Clayton Goldsmith and may not be copied, redistributed or sold without written permission.
+
+Denon is a trademark of its owner. This project is independent and not affiliated with or endorsed by Denon.
