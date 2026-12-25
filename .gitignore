@@ -1,0 +1,5 @@
+# ESPHome build output and your private credentials
+.esphome/
+secrets.yaml
+firmware/secrets.yaml
+*.bin
