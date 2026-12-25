@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/images/logo.png" width="180" alt="Project logo"></p>
+
 # Denon AVR: RS-232 + IR control with ESPHome
 
 **Bring a vintage Denon receiver into the smart-home era, with two-way RS-232 serial *and* a full IR remote on one €30 ESP32.**
