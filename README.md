@@ -77,3 +77,7 @@ docs/       Compatible receivers, images
 - [ ] One-click browser flashing (ESP Web Tools)
 - [ ] Per-model input profiles (DB-9 models)
 - [ ] Video walkthrough
+
+## Support the project
+
+If this saved your vintage receiver from the scrap pile, you can [sponsor the project on GitHub](https://github.com/sponsors/Ausmith27). It funds more receiver profiles and the video walkthrough.
