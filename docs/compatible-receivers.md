@@ -40,6 +40,8 @@ Tested your receiver? Open an issue or PR and it moves to ✅.
 
 ### DB-9 models (the "alternate connector")
 
+![DB-9 wiring](images/db9-wiring.jpg)
+
 The receiver has a **female** DB-9 (DCE). Use a **male** DB-9 screw-terminal breakout (a few euros) and three wires:
 
 | DB-9 pin | Signal (receiver side) | RS-232 base terminal |
